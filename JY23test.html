@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RS232 串口自動化工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #f3f4f6; font-family: sans-serif; }
+        .status-dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+        .status-on { background-color: #10b981; box-shadow: 0 0 8px #10b981; }
+        .status-off { background-color: #ef4444; }
+        .status-waiting { background-color: #f59e0b; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.4; } 100% { opacity: 1; } }
+        .log-item { animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-5xl mx-auto space-y-6">
+        <!-- 標題與連接狀態 -->
+        <div class="bg-white p-6 rounded-xl shadow-md flex flex-wrap items-center justify-between gap-4 border-t-4 border-blue-500">
+            <div>
+                <h1 class="text-2xl font-bold text-gray-800">RS232 串口自動化控制</h1>
+                <p class="text-sm text-gray-500">穩定連線 自動重連 雙觸發條件 | 波特率：9600</p>
+            </div>
+            <div class="flex items-center gap-4">
+                <div class="flex flex-col items-end">
+                    <div class="flex items-center gap-2">
+                        <span id="statusDot" class="status-dot status-off"></span>
+                        <span id="statusText" class="font-bold text-gray-700">串口已關閉</span>
+                    </div>
+                    <span id="portInfo" class="text-xs text-blue-600 font-mono mt-1"></span>
+                </div>
+                <div class="flex gap-2">
+                    <button id="btnConnect" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-bold transition shadow-lg shadow-blue-200">選擇並打開串口</button>
+                    <button id="btnDisconnect" class="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-lg font-bold transition hidden">關閉串口</button>
+                </div>
+                <div class="flex items-center gap-2 border-l pl-4">
+                    <input type="checkbox" id="autoReconnect" checked class="w-4 h-4 text-blue-600 cursor-pointer">
+                    <label for="autoReconnect" class="text-sm font-medium text-gray-700 cursor-pointer">持續打開 (自動重連)</label>
+                </div>
+            </div>
+        </div>
+
+        <!-- 連接成功提示 -->
+        <div id="successToast" class="fixed top-5 left-1/2 transform -translate-x-1/2 bg-green-500 text-white px-8 py-3 rounded-full shadow-2xl font-bold opacity-0 transition-opacity duration-300 pointer-events-none z-50">
+            ✓ 連接成功
+        </div>
+
+        <!-- 接收日志区域 -->
+        <div class="bg-white p-6 rounded-xl shadow-md border border-gray-100">
+            <h2 class="text-lg font-semibold mb-4 flex items-center gap-2 text-slate-700">
+                <svg class="w-5 h-5 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                接收日志 (即時顯示收到的RS232指令)
+            </h2>
+            <div id="receiveLog" class="w-full h-40 overflow-y-auto p-4 bg-gray-50 rounded-xl border border-gray-200 font-mono text-sm space-y-2">
+                <div class="text-gray-400 log-item">等待串口連接...</div>
+            </div>
+            <button id="btnClearLog" class="mt-3 text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-2 rounded-lg transition">清空日志</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <!-- 手動發送區 -->
+            <div class="bg-white p-6 rounded-xl shadow-md flex flex-col border border-gray-100">
+                <h2 class="text-lg font-semibold mb-4 flex items-center gap-2 text-slate-700">
+                    <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                    手動發送 RS232 指令
+                </h2>
+                <textarea id="manualInput" placeholder="輸入 Hex 指令 (例如: F2 01 30 31 F3)" class="flex-1 p-4 border border-gray-200 rounded-xl mb-4 focus:ring-2 focus:ring-blue-500 outline-none h-32 font-mono text-lg"></textarea>
+                <button id="btnManualSend" class="w-full bg-slate-800 hover:bg-black text-white font-bold py-4 rounded-xl shadow-md transition-all uppercase tracking-widest">發送指令</button>
+            </div>
+
+            <!-- 自動觸發設定 -->
+            <div class="bg-white p-6 rounded-xl shadow-md border border-gray-100">
+                <h2 class="text-lg font-semibold mb-4 flex items-center gap-2 text-slate-700">
+                    <svg class="w-5 h-5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    自動回應邏輯設定
+                </h2>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-black text-gray-400 mb-1 uppercase tracking-tighter">觸發條件 A（任一符合即執行）</label>
+                        <input type="text" id="triggerA" value="F2 03 02 01 00 00 F3" class="w-full p-3 border border-gray-200 rounded-lg bg-gray-50 font-mono text-blue-700 focus:ring-2 focus:ring-blue-400 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-black text-gray-400 mb-1 uppercase tracking-tighter">觸發條件 B（任一符合即執行）</label>
+                        <input type="text" id="triggerB" value="F2 03 01 01 00 03 F3" class="w-full p-3 border border-gray-200 rounded-lg bg-gray-50 font-mono text-blue-700 focus:ring-2 focus:ring-blue-400 outline-none">
+                    </div>
+
+                    <div class="p-4 bg-orange-50 rounded-xl border border-orange-100 space-y-4">
+                        <div>
+                            <label class="block text-xs font-black text-orange-400 mb-1 uppercase">立即發送指令 A：</label>
+                            <input type="text" id="responseA" value="F2 01 30 31 F3" class="w-full p-2 border border-orange-200 rounded font-mono focus:bg-white outline-none">
+                        </div>
+                        
+                        <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-orange-200">
+                            <label class="text-sm font-bold text-gray-600">等待間隔：</label>
+                            <select id="intervalSec" class="font-bold text-orange-600 focus:outline-none cursor-pointer bg-transparent">
+                                <option value="0">同時</option>
+                                <option value="1000">1 秒</option>
+                                <option value="2000">2 秒</option>
+                                <option value="3000">3 秒</option>
+                                <option value="4000">4 秒</option>
+                                <option value="5000">5 秒</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-black text-orange-400 mb-1 uppercase">再發送指令 B：</label>
+                            <input type="text" id="responseB" value="F2 01 31 30 F3" class="w-full p-2 border border-orange-200 rounded font-mono focus:bg-white outline-none">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <p class="text-center text-gray-400 text-xs">
+            注意：Web Serial 功能僅支援於安全來源（HTTPS 或 localhost）的 Chrome 或 Edge 瀏覽器。
+        </p>
+    </div>
+
+    <script>
+        let port;
+        let reader;
+        let keepReading = true;
+        let isReconnecting = false;
+        let isProcessing = false; // 防衝突
+
+        // === 收到指令處理間隔 改為 1秒 (1000ms) ===
+        let receiveBuffer = '';
+        let lastProcessTime = 0;
+        const INPUT_PROCESS_INTERVAL = 1000;
+
+        const statusDot = document.getElementById('statusDot');
+        const statusText = document.getElementById('statusText');
+        const portInfo = document.getElementById('portInfo');
+        const btnConnect = document.getElementById('btnConnect');
+        const btnDisconnect = document.getElementById('btnDisconnect');
+        const autoReconnectCheckbox = document.getElementById('autoReconnect');
+        const successToast = document.getElementById('successToast');
+        const receiveLog = document.getElementById('receiveLog');
+        const btnClearLog = document.getElementById('btnClearLog');
+
+        // 添加日志条目
+        function addLogEntry(message, type = 'info') {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('zh-TW', { 
+                hour: '2-digit', 
+                minute: '2-digit', 
+                second: '2-digit' 
+            });
+            
+            const logItem = document.createElement('div');
+            logItem.className = 'log-item';
+            
+            switch(type) {
+                case 'receive':
+                    logItem.innerHTML = `<span class="text-purple-600">[${timeStr}] 收到：</span> <span class="font-bold">${message}</span>`;
+                    break;
+                case 'send':
+                    logItem.innerHTML = `<span class="text-green-600">[${timeStr}] 發送：</span> <span class="font-bold">${message}</span>`;
+                    break;
+                case 'trigger':
+                    logItem.innerHTML = `<span class="text-orange-600">[${timeStr}] 觸發自動回應：</span> ${message}`;
+                    break;
+                case 'error':
+                    logItem.innerHTML = `<span class="text-red-600">[${timeStr}] 錯誤：</span> ${message}`;
+                    break;
+                default:
+                    logItem.innerHTML = `<span class="text-gray-600">[${timeStr}] 資訊：</span> ${message}`;
+            }
+            
+            receiveLog.appendChild(logItem);
+            receiveLog.scrollTop = receiveLog.scrollHeight;
+        }
+
+        // 清空日志
+        btnClearLog.addEventListener('click', () => {
+            receiveLog.innerHTML = '<div class="text-gray-400 log-item">日志已清空</div>';
+        });
+
+        // 顯示連接成功動畫
+        function showSuccess() {
+            successToast.style.opacity = '1';
+            setTimeout(() => { successToast.style.opacity = '0'; }, 2000);
+        }
+
+        // 十六進制工具
+        function hexToBytes(hex) {
+            const cleanHex = hex.replace(/[^0-9A-Fa-f]/g, '');
+            const bytes = new Uint8Array(Math.ceil(cleanHex.length / 2));
+            for (let i = 0; i < bytes.length; i++) {
+                bytes[i] = parseInt(cleanHex.substr(i * 2, 2), 16);
+            }
+            return bytes;
+        }
+
+        function bytesToHex(bytes) {
+            return Array.from(bytes).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+        }
+
+        // 發送數據
+        async function sendData(hexString) {
+            if (!port || !port.writable) {
+                addLogEntry('串口未連接，無法發送數據', 'error');
+                return;
+            }
+            
+            try {
+                const cleanHex = hexString.replace(/\s+/g, ' ').trim();
+                addLogEntry(cleanHex, 'send');
+                
+                const writer = port.writable.getWriter();
+                await writer.write(hexToBytes(hexString));
+                writer.releaseLock();
+            } catch (err) {
+                console.error('發送錯誤:', err);
+                addLogEntry(`發送失敗: ${err.message}`, 'error');
+            }
+        }
+
+        // 更新 UI 狀態
+        function setUIConnected(connected) {
+            if (connected) {
+                statusDot.className = 'status-dot status-on';
+                statusText.textContent = '連接成功';
+                btnConnect.classList.add('hidden');
+                btnDisconnect.classList.remove('hidden');
+                showSuccess();
+                addLogEntry('串口連接成功 (波特率: 9600)');
+                
+                try {
+                    const info = port.getInfo();
+                    portInfo.textContent = info.usbVendorId ? `裝置 VID: ${info.usbVendorId}` : '穩定連線中';
+                } catch(e) {
+                    portInfo.textContent = '穩定連線中';
+                }
+            } else {
+                portInfo.textContent = '';
+                if (autoReconnectCheckbox.checked && isReconnecting) {
+                    statusDot.className = 'status-dot status-waiting';
+                    statusText.textContent = '斷開，重連中...';
+                } else {
+                    statusDot.className = 'status-dot status-off';
+                    statusText.textContent = '串口已關閉';
+                    btnConnect.classList.remove('hidden');
+                    btnDisconnect.classList.add('hidden');
+                }
+            }
+        }
+
+        // === 核心：雙觸發 + 穩定執行 ===
+        async function checkTrigger(receivedHex) {
+            if (isProcessing) return;
+            isProcessing = true;
+            
+            try {
+                const tA = document.getElementById('triggerA').value.trim().replace(/\s+/g, '').toUpperCase();
+                const tB = document.getElementById('triggerB').value.trim().replace(/\s+/g, '').toUpperCase();
+                const received = receivedHex.replace(/\s+/g, '').toUpperCase();
+                
+                const matchA = tA && received.includes(tA);
+                const matchB = tB && received.includes(tB);
+                
+                if (matchA || matchB) {
+                    addLogEntry(`觸發條件符合，執行輸出`, 'trigger');
+                    
+                    const A = document.getElementById('responseA').value;
+                    const B = document.getElementById('responseB').value;
+                    const delay = parseInt(document.getElementById('intervalSec').value);
+
+                    if (A) await sendData(A);
+                    if (delay > 0) await new Promise(r => setTimeout(r, delay));
+                    if (B) await sendData(B);
+                }
+            } finally {
+                isProcessing = false;
+            }
+        }
+
+        // === 1秒 處理一次緩衝區 ===
+        function processBuffer() {
+            const now = Date.now();
+            if (now - lastProcessTime >= INPUT_PROCESS_INTERVAL) {
+                if (receiveBuffer.trim()) {
+                    const data = receiveBuffer.trim();
+                    addLogEntry(data, 'receive');
+                    checkTrigger(data);
+                    receiveBuffer = '';
+                }
+                lastProcessTime = now;
+            }
+            if (keepReading) requestAnimationFrame(processBuffer);
+        }
+
+        // === 穩定讀取 永不斷開 ===
+        async function readLoop() {
+            processBuffer();
+            while (port && port.readable && keepReading) {
+                try {
+                    reader = port.readable.getReader();
+                    while (keepReading) {
+                        const { value, done } = await reader.read();
+                        if (done) break;
+                        if (value) receiveBuffer += bytesToHex(value) + ' ';
+                    }
+                } catch (err) {
+                    console.error('讀取異常:', err);
+                    addLogEntry(`讀取異常，自動恢復`, 'error');
+                    await new Promise(r => setTimeout(r, 500));
+                } finally {
+                    if (reader) {
+                        try { reader.releaseLock(); } catch (e) {}
+                        reader = null;
+                    }
+                }
+            }
+            handleDisconnect();
+        }
+
+        // 自動重連機制（強化穩定）
+        function handleDisconnect() {
+            setUIConnected(false);
+            if (autoReconnectCheckbox.checked) {
+                isReconnecting = true;
+                setTimeout(() => {
+                    if (isReconnecting && !port) connectPort(true).catch(() => {});
+                }, 2000);
+            }
+        }
+
+        // 連接串口
+        async function connectPort(isAuto = false) {
+            try {
+                if (!port) port = await navigator.serial.requestPort();
+                
+                await port.open({ 
+                    baudRate: 9600, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none'
+                });
+                
+                isReconnecting = false;
+                setUIConnected(true);
+                readLoop();
+            } catch (err) {
+                console.error('連線失敗:', err);
+                if (!isAuto) addLogEntry(`連接失敗: ${err.message}`, 'error');
+                setUIConnected(false);
+                
+                if (autoReconnectCheckbox.checked) {
+                    isReconnecting = true;
+                    setTimeout(() => connectPort(true), 3000);
+                }
+            }
+        }
+
+        // 按鈕事件
+        btnConnect.addEventListener('click', () => connectPort(false));
+
+        btnDisconnect.addEventListener('click', async () => {
+            keepReading = false;
+            autoReconnectCheckbox.checked = false;
+            if (reader) try { await reader.cancel(); } catch (e) {}
+            if (port) try { await port.close(); } catch (e) {}
+            port = null;
+            setUIConnected(false);
+        });
+
+        document.getElementById('btnManualSend').addEventListener('click', () => {
+            const input = document.getElementById('manualInput').value;
+            if (input) sendData(input);
+            else addLogEntry('請輸入要發送的指令', 'error');
+        });
+
+        navigator.serial.addEventListener('disconnect', (e) => {
+            addLogEntry('設備中斷，自動重連', 'error');
+            handleDisconnect();
+        });
+
+        window.onload = () => {
+            if (!("serial" in navigator)) {
+                statusText.textContent = '瀏覽器不支援 Web Serial';
+                btnConnect.disabled = true;
+                addLogEntry('請使用 Chrome / Edge 瀏覽器', 'error');
+            }
+        };
+    </script>
+</body>
+</html>
